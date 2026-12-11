@@ -6,15 +6,6 @@ on:
   pull_request:
     branches: [ main, master ]
   workflow_dispatch:
-    inputs:
-      build_type:
-        description: "Tipo de compilação (debug ou release)"
-        required: true
-        default: "debug"
-        type: choice
-        options:
-          - debug
-          - release
 
 jobs:
   build:
@@ -87,16 +78,20 @@ jobs:
         working-directory: ${{ env.PROJECT_DIR }}
         run: ./gradlew assembleDebug --stacktrace
 
-      - name: Compilar Release APK (quando Secrets de assinatura estiverem configurados)
-        if: ${{ secrets.KEYSTORE_BASE64 != '' && secrets.STORE_PASSWORD != '' && secrets.KEY_PASSWORD != '' }}
+      - name: Compilar Release APK (opcional via Secrets)
         working-directory: ${{ env.PROJECT_DIR }}
         env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 -d > "${{ runner.temp }}/upload-key.jks"
-          export KEYSTORE_PATH="${{ runner.temp }}/upload-key.jks"
-          ./gradlew assembleRelease --stacktrace
+          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > "${{ runner.temp }}/upload-key.jks"
+            export KEYSTORE_PATH="${{ runner.temp }}/upload-key.jks"
+            ./gradlew assembleRelease --stacktrace
+          else
+            echo "Secrets de Release não configurados; mantendo Debug APK."
+          fi
 
       - name: Publicar APK nos Artifacts do GitHub
         uses: actions/upload-artifact@v4
