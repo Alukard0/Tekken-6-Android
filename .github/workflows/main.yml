@@ -1,10 +1,17 @@
+
 name: Android CI - T6 Recomp
 
 on:
   push:
-    branches: [ main, master ]
+    branches:
+      - main
+      - master
+
   pull_request:
-    branches: [ main, master ]
+    branches:
+      - main
+      - master
+
   workflow_dispatch:
 
 permissions:
@@ -21,69 +28,122 @@ jobs:
       ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
 
     steps:
+      # 1. Baixar o projeto
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      # 2. Configurar Java
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
-      # Do not use android-actions/setup-android here:
-      # its setup step attempted to install the obsolete "tools" package.
-      - name: Locate Android SDK manager
+      # 3. Localizar Android SDK
+      - name: Locate Android SDK
         shell: bash
         run: |
-          SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager | sort -V | tail -n 1)"
-          if [ -z "$SDKMANAGER" ]; then
-            echo "sdkmanager não encontrado em $ANDROID_HOME/cmdline-tools"
+          if [ ! -d "$ANDROID_HOME" ]; then
+            echo "Android SDK não encontrado!"
             exit 1
           fi
-          echo "SDKMANAGER=$SDKMANAGER" >> "$GITHUB_ENV"
-          echo "$(dirname "$SDKMANAGER")" >> "$GITHUB_PATH"
-          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
 
-      - name: Accept Android SDK licenses
-        shell: bash
-        run: yes | "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --licenses || true
+          echo "Android SDK encontrado:"
+          echo "$ANDROID_HOME"
 
-      - name: Install required Android SDK packages
+      # 4. Localizar SDK Manager
+      - name: Locate SDK Manager
         shell: bash
         run: |
-          "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --install \
+          SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" \
+            -type f -name sdkmanager | sort -V | tail -n 1)
+
+          if [ -z "$SDKMANAGER" ]; then
+            echo "SDK Manager não encontrado!"
+            exit 1
+          fi
+
+          echo "SDKMANAGER=$SDKMANAGER" >> "$GITHUB_ENV"
+
+      # 5. Aceitar licenças
+      - name: Accept Android licenses
+        shell: bash
+        run: |
+          yes | "$SDKMANAGER" --licenses || true
+
+      # 6. Instalar ferramentas Android
+      - name: Install Android SDK packages
+        shell: bash
+        run: |
+          "$SDKMANAGER" --install \
             "platform-tools" \
-            "platforms;android-36.1" \
+            "platforms;android-36" \
             "build-tools;36.0.0"
 
+      # 7. Configurar Gradle
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Make Gradle wrapper executable
-        run: chmod +x ./gradlew
-
-      - name: Create debug keystore
+      # 8. Encontrar o Gradle Wrapper
+      - name: Find Gradle Wrapper
+        id: locate
+        shell: bash
         run: |
-          if [ ! -f debug.keystore ]; then
-            keytool -genkeypair -v \
-              -keystore debug.keystore \
-              -storepass android \
-              -alias androiddebugkey \
-              -keypass android \
-              -keyalg RSA \
-              -keysize 2048 \
-              -validity 10000 \
-              -dname "CN=Android Debug,O=Android,C=US"
+          WRAPPER=$(find . -type f -name gradlew \
+            -not -path '*/.gradle/*' | head -n 1)
+
+          if [ -z "$WRAPPER" ]; then
+            echo "ERRO: gradlew não encontrado!"
+            echo "Verifique se o Gradle Wrapper está no repositório."
+            echo "Arquivos encontrados:"
+            find . -maxdepth 4 -type f | head -n 100
+            exit 1
           fi
 
-      - name: Build APK
-        run: ./gradlew --no-daemon clean assembleDebug
+          PROJECT_DIR=$(dirname "$WRAPPER")
 
+          echo "Gradle encontrado: $WRAPPER"
+          echo "Diretório do projeto: $PROJECT_DIR"
+
+          echo "project_dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
+
+      # 9. Dar permissão ao Gradle
+      - name: Make Gradle wrapper executable
+        working-directory: ${{ steps.locate.outputs.project_dir }}
+        run: chmod +x ./gradlew
+
+      # 10. Compilar APK
+      - name: Build APK
+        working-directory: ${{ steps.locate.outputs.project_dir }}
+        run: |
+          ./gradlew --no-daemon clean assembleDebug
+
+      # 11. Encontrar APK gerado
+      - name: Find generated APK
+        id: apk
+        shell: bash
+        run: |
+          PROJECT_DIR="${{ steps.locate.outputs.project_dir }}"
+
+          APK=$(find "$PROJECT_DIR" \
+            -type f \
+            -path '*/build/outputs/apk/debug/*.apk' \
+            | head -n 1)
+
+          if [ -z "$APK" ]; then
+            echo "Nenhum APK foi encontrado!"
+            exit 1
+          fi
+
+          echo "APK encontrado: $APK"
+          echo "apk_path=$APK" >> "$GITHUB_OUTPUT"
+
+      # 12. Disponibilizar APK para download
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: T6-Recomp-debug-apk
-          path: app/build/outputs/apk/debug/*.apk
+          path: ${{ steps.apk.outputs.apk_path }}
           if-no-files-found: error
           retention-days: 14
           
