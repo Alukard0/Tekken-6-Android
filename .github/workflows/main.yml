@@ -25,6 +25,28 @@ jobs:
       - name: Checkout do repositório
         uses: actions/checkout@v4
 
+      - name: Extrair ZIP exportado (se o código ainda estiver compactado)
+        run: |
+          if ! find . -maxdepth 3 -name "gradlew" | grep -q "gradlew"; then
+            ZIP_FILE=$(find . -maxdepth 2 -name "*.zip" | head -n 1)
+            if [ -n "$ZIP_FILE" ]; then
+              echo "Extraindo pacote do projeto: $ZIP_FILE"
+              unzip -oq "$ZIP_FILE" -d project_src
+            else
+              echo "ERRO: Nem gradlew nem arquivo .zip do projeto foram encontrados."
+              exit 1
+            fi
+          fi
+
+          WRAPPER_PATH=$(find . -maxdepth 4 -name "gradlew" | head -n 1)
+          if [ -z "$WRAPPER_PATH" ]; then
+            echo "ERRO: gradlew não encontrado mesmo após extração."
+            exit 1
+          fi
+          PROJECT_DIR=$(dirname "$WRAPPER_PATH")
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+          echo "Diretório do projeto Android: $PROJECT_DIR"
+
       - name: Configurar Java 21 (Temurin)
         uses: actions/setup-java@v4
         with:
@@ -37,11 +59,10 @@ jobs:
       - name: Configurar Gradle Cache
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Dar permissão de execução ao gradlew
-        run: chmod +x gradlew
-
-      - name: Preparar debug.keystore para assinatura Debug
+      - name: Preparar gradlew e debug.keystore
+        working-directory: ${{ env.PROJECT_DIR }}
         run: |
+          chmod +x gradlew
           if [ ! -f debug.keystore ]; then
             if [ -f debug.keystore.base64 ]; then
               base64 -d debug.keystore.base64 > debug.keystore
@@ -59,13 +80,16 @@ jobs:
           fi
 
       - name: Executar testes unitários
+        working-directory: ${{ env.PROJECT_DIR }}
         run: ./gradlew :app:testDebugUnitTest --tests com.example.ExampleUnitTest
 
       - name: Compilar Debug APK
+        working-directory: ${{ env.PROJECT_DIR }}
         run: ./gradlew assembleDebug --stacktrace
 
       - name: Compilar Release APK (quando Secrets de assinatura estiverem configurados)
         if: ${{ secrets.KEYSTORE_BASE64 != '' && secrets.STORE_PASSWORD != '' && secrets.KEY_PASSWORD != '' }}
+        working-directory: ${{ env.PROJECT_DIR }}
         env:
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
@@ -78,6 +102,6 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: Tekken6-Recomp-APK
-          path: app/build/outputs/apk/**/*.apk
+          path: "**/app/build/outputs/apk/**/*.apk"
           if-no-files-found: error
           retention-days: 30
